@@ -1,0 +1,110 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'EC2 Instance with Nginx Web Server - Automated Deployment'
+
+Parameters:
+  InstanceType:
+    Description: EC2 instance type
+    Type: String
+    Default: t2.micro
+    AllowedValues:
+      - t2.micro
+      - t3.micro
+      - t3.small
+    ConstraintDescription: Must be a valid EC2 instance type
+
+  KeyPairName:
+    Description: Name of an existing EC2 KeyPair for SSH access
+    Type: AWS::EC2::KeyPair::KeyName
+    ConstraintDescription: Must be the name of an existing EC2 KeyPair
+
+  SSHLocation:
+    Description: The IP address range that can SSH to the EC2 instance
+    Type: String
+    MinLength: 9
+    MaxLength: 18
+    Default: 0.0.0.0/0
+    AllowedPattern: "^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]{1,2})$"
+    ConstraintDescription: Must be a valid IP CIDR range
+
+Resources:
+  WebServerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Enable HTTP and SSH access
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref SSHLocation
+
+  WebServerInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: ami-0c02fb55956c7d316  # Amazon Linux 2 AMI - Update for your region
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyPairName
+      SecurityGroups:
+        - !Ref WebServerSecurityGroup
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          # Update the system
+          yum update -y
+          
+          # Install Nginx
+          amazon-linux-extras enable nginx1
+          yum clean metadata
+          yum install -y nginx
+          
+          # Start and enable Nginx service
+          systemctl start nginx
+          systemctl enable nginx
+          
+          # Create a custom index.html page
+          cat > /usr/share/nginx/html/index.html << EOF
+          <!DOCTYPE html>
+          <html>
+          <head>
+              <title>Welcome to Nginx on AWS</title>
+              <style>
+                  body { font-family: Arial, sans-serif; margin: 40px; }
+                  h1 { color: #232F3E; }
+                  .info { background: #f4f4f4; padding: 20px; border-radius: 5px; }
+              </style>
+          </head>
+          <body>
+              <h1> Nginx Web Server Successfully Deployed!</h1>
+              <div class="info">
+                  <p><strong>Instance ID:</strong> $(curl -s http://169.254.169.254/latest/meta-data/instance-id)</p>
+                  <p><strong>Availability Zone:</strong> $(curl -s http://169.254.169.254/latest/meta-data/placement/availability-zone)</p>
+                  <p><strong>Deployment Method:</strong> AWS CloudFormation</p>
+                  <p><strong>Timestamp:</strong> $(date)</p>
+              </div>
+              <p>This server was automatically deployed using Infrastructure as Code.</p>
+          </body>
+          </html>
+          EOF
+          
+          # Set proper permissions
+          chmod 644 /usr/share/nginx/html/index.html
+
+Outputs:
+  WebsiteURL:
+    Description: URL for the newly created Nginx web server
+    Value: !Sub 'http://${WebServerInstance.PublicIp}'
+  
+  InstanceId:
+    Description: Instance ID of the Web Server
+    Value: !Ref WebServerInstance
+  
+  PublicIP:
+    Description: Public IP address of the Web Server
+    Value: !GetAtt WebServerInstance.PublicIp
+  
+  SSHCommand:
+    Description: Command to SSH into the instance
+    Value: !Sub 'ssh -i ${KeyPairName}.pem ec2-user@${WebServerInstance.PublicIp}'
